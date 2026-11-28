@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+tasks/
+*.sock
+*.log
+*-snapshot.json
+*-verification.json
+*-catalog.json
+gateway-recovery.*
+*token*
+config.yaml

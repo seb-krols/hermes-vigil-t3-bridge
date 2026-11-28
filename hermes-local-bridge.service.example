@@ -1,0 +1,21 @@
+[Unit]
+Description=Hermes local Vigil and T3 API bridge
+After=default.target
+
+[Service]
+Type=simple
+# Replace /absolute/path/to with the location of this checkout.
+ExecStart=/usr/bin/python3 /absolute/path/to/hermes-vigil-t3-bridge/bridge.py
+Restart=on-failure
+RestartSec=5
+UMask=0007
+Nice=10
+CPUWeight=10
+NoNewPrivileges=yes
+# Optional overrides:
+# Environment=VIGIL_URL=http://127.0.0.1:8000
+# Environment=HERMES_DATA_DIR=/absolute/path/to/hermes/data
+# Environment=T3CODE_HOME=/absolute/path/to/.t3
+
+[Install]
+WantedBy=default.target
