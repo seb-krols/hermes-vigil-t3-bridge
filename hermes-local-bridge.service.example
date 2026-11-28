@@ -5,6 +5,7 @@ After=default.target
 [Service]
 Type=simple
 # Replace /absolute/path/to with the location of this checkout.
+ExecStartPre=/usr/bin/python3 /absolute/path/to/hermes-vigil-t3-bridge/prepare_socket.py
 ExecStart=/usr/bin/python3 /absolute/path/to/hermes-vigil-t3-bridge/bridge.py
 Restart=on-failure
 RestartSec=5

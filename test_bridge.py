@@ -32,7 +32,7 @@ class BridgeTests(unittest.TestCase):
                 bridge.handle('t3_submit', {**args, 'text': 'different task'})
 
     def test_launch_requires_isolation_and_does_not_touch_existing_threads(self):
-        with tempfile.TemporaryDirectory() as d, patch.object(bridge, 'TASKS', Path(d)), \
+        with tempfile.TemporaryDirectory() as d, patch.object(bridge, 'TASKS', Path(d)), patch.object(bridge, 'WORKTREES', Path(d) / 'worktrees'), \
                 patch.object(bridge, 'snapshot', return_value={
                     'projects': [{'id': 'project', 'workspaceRoot': '/example'}],
                     'threads': [{'id': 'user-active-thread', 'projectId': 'project', 'updatedAt': '2026',
@@ -42,18 +42,24 @@ class BridgeTests(unittest.TestCase):
             git.return_value.stdout = 'a' * 40
             task = bridge.handle('t3_submit', {'request_id': '12345678-1234-4234-8234-123456789abc',
                         'project_id': 'project', 'title': 'task', 'text': 'do work', 'run': True})
-            command = dispatch.call_args.args[0]
+            create = dispatch.call_args_list[0].args[0]
+            command = dispatch.call_args_list[1].args[0]
             self.assertNotEqual(command['threadId'], 'user-active-thread')
-            self.assertTrue(command['bootstrap']['prepareWorktree']['requireWorktree'])
-            self.assertFalse(command['bootstrap']['prepareWorktree']['startFromOrigin'])
-            self.assertFalse(command['bootstrap']['runSetupScript'])
-            self.assertEqual(command['bootstrap']['prepareWorktree']['baseBranch'], 'a' * 40)
+            self.assertTrue(create['worktreePath'].startswith(d + '/worktrees/'))
+            self.assertEqual(create['type'], 'thread.create')
+            self.assertNotIn('bootstrap', command)
+            worktree_args = git.call_args.args[0]
+            self.assertIn('core.hooksPath=/dev/null', worktree_args)
+            self.assertIn('worktree', worktree_args)
+            self.assertEqual(worktree_args[-1], 'a' * 40)
+            self.assertNotIn('checkout', worktree_args)
+            self.assertNotIn('fetch', worktree_args)
             self.assertEqual(command['runtimeMode'], 'auto-accept-edits')
             bridge.handle('t3_run_note', {'task_id': task['id']})
-            self.assertEqual(dispatch.call_count, 1)
+            self.assertEqual(dispatch.call_count, 2)
 
     def test_uncertain_dispatch_is_not_automatically_repeated(self):
-        with tempfile.TemporaryDirectory() as d, patch.object(bridge, 'TASKS', Path(d)), \
+        with tempfile.TemporaryDirectory() as d, patch.object(bridge, 'TASKS', Path(d)), patch.object(bridge, 'WORKTREES', Path(d) / 'worktrees'), \
                 patch.object(bridge, 'snapshot', return_value={
                     'projects': [{'id': 'project', 'workspaceRoot': '/example',
                                   'defaultModelSelection': {'instanceId': 'codex', 'model': 'example'}}], 'threads': []}), \

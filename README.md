@@ -42,7 +42,7 @@ Each task has a UUID request ID. Reusing it returns the original handoff instead
 
 ## How it protects ongoing work
 
-The bridge exposes no stop, interrupt, archive, approval-response, or arbitrary dispatch tools. It never sends prompts to existing user threads. A new task must get a separate worktree; it cannot fall back to the active checkout. It starts from the selected project's committed HEAD, so uncommitted edits are not copied. Worktree setup scripts and remote fetch are disabled. New tasks use `auto-accept-edits`; operations requiring approval may wait in T3.
+The bridge exposes no stop, interrupt, archive, approval-response, or arbitrary dispatch tools. It never sends prompts to existing user threads. A new task must get a separate worktree; it cannot fall back to the active checkout. It starts from the selected project's committed HEAD, so uncommitted edits are not copied. The broker creates a new branch/worktree with Git hooks disabled, then uses T3's HTTP API to create its thread and start the prompt. It does not run setup scripts or fetch remotes. New tasks use `auto-accept-edits`; operations requiring approval may wait in T3.
 
 The bridge does not restart T3 or Vigil. Its host service runs at low CPU priority. A coding task still uses normal model and machine resources when explicitly launched.
 
@@ -53,7 +53,7 @@ This is a Linux reference integration. It assumes a Docker Hermes home bind-moun
 1. Clone this repository on the host. Keep runtime task records outside the repository; the default is `~/.local/state/hermes-vigil-t3/tasks`.
 2. Make a `host-bridge` directory inside the **host** Hermes data directory. The host account needs traversal permission on the parent and write permission on this directory. Give it the Hermes container's group and set mode `2770`, so the created socket inherits that group. Do not recursively change ownership of migrated Hermes data. If needed, a named POSIX ACL can grant the host user traversal only on the parent.
 3. Copy `client.py` into that directory. Ensure the container's Hermes user can read it. The client will see `/opt/data/host-bridge/client.py` and `/opt/data/host-bridge/bridge.sock`.
-4. Copy `hermes-local-bridge.service.example` to `~/.config/systemd/user/hermes-local-bridge.service`, replace its checkout path, and set any environment overrides below. Start only the new bridge:
+4. Copy `hermes-local-bridge.service.example` to `~/.config/systemd/user/hermes-local-bridge.service`, replace both checkout paths, and set any environment overrides below. The `prepare_socket.py` pre-start helper uses Docker to reapply the traversal-only ACL: Hermes can normalize its home back to mode 0700, masking an existing ACL after installation. The helper preserves other entries, backs up the initial ACL and refuses to replace a broader named host entry. It requires host-user access to Docker. Start only the new bridge:
 
    ```bash
    systemctl --user daemon-reload
@@ -87,6 +87,8 @@ For immediate troubleshooting from the container:
 | `VIGIL_URL` | `http://127.0.0.1:8000` |
 | `BRIDGE_SOCKET` | `$HERMES_DATA_DIR/host-bridge/bridge.sock` |
 | `BRIDGE_TASKS_DIR` | `~/.local/state/hermes-vigil-t3/tasks` |
+| `BRIDGE_WORKTREES_DIR` | `~/.local/share/hermes-vigil-t3/worktrees` |
+| `HERMES_CONTAINER` | `hermes` (pre-start helper only) |
 | `T3_BINARY` | `/usr/lib/t3code/t3code` |
 | `T3_SERVER_ENTRY` | `/usr/lib/t3code/resources/app.asar/apps/server/dist/bin.mjs` |
 
@@ -106,9 +108,9 @@ Copying Hermes to another host is not enough: ensure only one Telegram gateway u
 
 ## Compatibility and verification
 
-T3 integration interfaces change quickly. This implementation was based on the exact installed desktop server contracts, rather than assuming the public repository's current main branch matches. It uses `/api/orchestration/snapshot`, `/api/orchestration/threads/:id`, and `/api/orchestration/dispatch` with worktree bootstrap. The bundled desktop CLI path is Linux-package-specific. T3's native `/mcp` endpoint in that build requires provider-scoped credentials and is not a general external orchestration endpoint.
+T3 integration interfaces change quickly. This implementation was based on the exact installed desktop server contracts, rather than assuming the public repository's current main branch matches. It uses `/api/orchestration/snapshot`, `/api/orchestration/threads/:id`, and `/api/orchestration/dispatch`. In the tested build, HTTP dispatch does not implement the combined worktree/thread bootstrap that the WebSocket handler supports. This bridge instead creates the isolated Git worktree, dispatches `thread.create` with that path, then dispatches `thread.turn.start`. The bundled desktop CLI path is Linux-package-specific. T3's native `/mcp` endpoint in that build requires provider-scoped credentials and is not a general external orchestration endpoint.
 
-During initial validation, 51 selected live Vigil reads returned JSON, the live schema exposed 80 information endpoints, authenticated T3 reads succeeded, and all eight tools appeared in MCP discovery under Hermes's actual runtime user. These counts describe that installation, not a compatibility guarantee for other versions. A live coding-task round trip must be checked separately.
+During validation, 51 selected live Vigil reads returned JSON, the live schema exposed 80 information endpoints, authenticated T3 reads succeeded, and all eight tools appeared in MCP discovery under Hermes's actual runtime user. A real smoke task then ran from the Hermes container into a new T3 thread/worktree in a disposable project and returned `HERMES_T3_BRIDGE_OK`; the result was retrieved through the bridge. No existing project thread was steered or stopped. These checks describe that installation, not a compatibility guarantee for other versions.
 
 Run the boundary and retry tests:
 

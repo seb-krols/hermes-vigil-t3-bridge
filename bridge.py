@@ -20,6 +20,7 @@ T3_HOME = Path(os.environ.get('T3CODE_HOME', str(Path.home() / '.t3')))
 SOCKET = Path(os.environ.get('BRIDGE_SOCKET', str(HERMES_DATA / 'host-bridge/bridge.sock')))
 RUNTIME = T3_HOME / 'userdata/server-runtime.json'
 TASKS = Path(os.environ.get('BRIDGE_TASKS_DIR', str(Path.home() / '.local/state/hermes-vigil-t3/tasks')))
+WORKTREES = Path(os.environ.get('BRIDGE_WORKTREES_DIR', str(Path.home() / '.local/share/hermes-vigil-t3/worktrees')))
 VIGIL_URL = os.environ.get('VIGIL_URL', 'http://127.0.0.1:8000').rstrip('/')
 T3_BINARY = os.environ.get('T3_BINARY', '/usr/lib/t3code/t3code')
 T3_SERVER_ENTRY = os.environ.get('T3_SERVER_ENTRY', '/usr/lib/t3code/resources/app.asar/apps/server/dist/bin.mjs')
@@ -118,7 +119,7 @@ def launch_task(task):
     if project is None:
         raise ValueError('Select an existing T3 project with t3_projects.')
     # Never send messages, interrupts or configuration changes to pre-existing threads.
-    # Bootstrap requires a separate worktree; it may never fall back to the user's checkout.
+    # Prepare a separate worktree; never check out or stash the user's working tree.
     cwd = project['workspaceRoot']
     ref = subprocess.run(['git', '-C', cwd, 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=5)
     if ref.returncode:
@@ -133,23 +134,31 @@ def launch_task(task):
     thread_id = str(uuid.uuid4())
     stamp = now()
     branch = 'hermes/' + task['id'][:12]
+    worktree = WORKTREES / task['id']
+    create = {'type': 'thread.create', 'commandId': str(uuid.uuid4()),
+              'threadId': thread_id, 'projectId': project['id'], 'title': 'Hermes: ' + task['title'],
+              'modelSelection': model, 'runtimeMode': 'auto-accept-edits',
+              'interactionMode': 'default', 'branch': branch, 'worktreePath': str(worktree), 'createdAt': stamp}
     command = {
         'type': 'thread.turn.start', 'commandId': task['command_id'], 'threadId': thread_id,
         'message': {'messageId': str(uuid.uuid4()), 'role': 'user', 'attachments': [],
                     'text': 'Task handed off by Hermes. Work only in this isolated worktree. '
                             'Do not change, stop, restart, or steer other T3 sessions or services.\n\n' + task['text']},
         'modelSelection': model, 'runtimeMode': 'auto-accept-edits', 'interactionMode': 'default',
-        'createdAt': stamp,
-        'bootstrap': {
-            'createThread': {'projectId': project['id'], 'title': 'Hermes: ' + task['title'],
-                             'modelSelection': model, 'runtimeMode': 'auto-accept-edits',
-                             'interactionMode': 'default', 'branch': None, 'worktreePath': None, 'createdAt': stamp},
-            'prepareWorktree': {'projectCwd': cwd, 'baseBranch': ref.stdout.strip(),
-                                'branch': branch, 'startFromOrigin': False, 'requireWorktree': True},
-            'runSetupScript': False}}
-    task.update(thread_id=thread_id, status='dispatching', command=command)
+        'createdAt': stamp}
+    task.update(thread_id=thread_id, status='preparing', command=command,
+                create_command=create, worktree_path=str(worktree))
     save_task(task)  # preserve IDs before dispatch; a timeout cannot create duplicate jobs
     try:
+        WORKTREES.mkdir(mode=0o700, parents=True, exist_ok=True)
+        prepared = subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', '-C', cwd,
+                                   'worktree', 'add', '-b', branch, str(worktree), ref.stdout.strip()],
+                                  capture_output=True, text=True, timeout=90)
+        if prepared.returncode:
+            raise ValueError('Could not create isolated worktree: ' + prepared.stderr[:1000])
+        task['create_result'] = dispatch(create)
+        task['status'] = 'dispatching'
+        save_task(task)
         task['dispatch_result'] = dispatch(command)
         task.update(status='submitted', submitted_at=now())
     except Exception as e:

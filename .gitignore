@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 .env
 tasks/
+worktrees/
 *.sock
 *.log
 *-snapshot.json
